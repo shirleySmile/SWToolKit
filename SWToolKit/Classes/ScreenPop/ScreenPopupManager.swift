@@ -23,6 +23,14 @@ public enum ScreenPopupAnimationType {
     case none
 }
 
+/// 底部弹层的水平位置（主要作用于 iPad 等非全宽弹窗）
+public enum ScreenPopupSheetPosition {
+    case left
+    case center
+    case right
+}
+
+
 /// 外部添加事件
 public struct ScreenPopupAction {
     public var target:Any

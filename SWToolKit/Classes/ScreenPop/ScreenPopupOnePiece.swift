@@ -64,6 +64,12 @@ class ScreenPopupOnePiece: UIView {
     var hitThrough:Bool = false
     /// 尺寸变化 / 生命周期代理（weak，避免循环引用）
     weak var popupDelegate: ScreenPopupDelegate?
+    /// 距底部间距（由 SheetBorder 设置，>0 表示悬浮）
+    var bottomEdgeInset: CGFloat = 0
+    /// 水平位置（由 SheetBorder 设置；nil 沿用旧行为）
+    var horizontalPosition: ScreenPopupSheetPosition?
+    /// 左右外边距
+    var horizontalInset: CGFloat = ScreenPopupSheetBorder.defaultHorizontalInset
     /// 创建时的容器尺寸
     private var originalContainerSize: CGSize = .zero
     /// 创建时的 outlink frame
@@ -80,7 +86,7 @@ class ScreenPopupOnePiece: UIView {
         self.isUserInteractionEnabled = true
         /// 跟随背景层的尺寸变化
         self.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-
+        
         self.originalContainerSize = frame.size
         self.lastContainerSize = frame.size
         self.originalFrame = outlink.frame
@@ -88,7 +94,7 @@ class ScreenPopupOnePiece: UIView {
             self.layoutAnchor = .init(x: outlink.frame.midX / frame.width,
                                       y: outlink.frame.midY / frame.height)
         }
-
+        
         self.addSubview(outlink)
         self.outlinkView = outlink
     }
@@ -96,7 +102,7 @@ class ScreenPopupOnePiece: UIView {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
-
+    
     override func layoutSubviews() {
         super.layoutSubviews()
         let size = bounds.size
@@ -128,7 +134,7 @@ class ScreenPopupOnePiece: UIView {
         /// 播放动画后再关闭
         self.dismissAnimationView()
     }
-       
+    
     
     /// 设置可以点击视图区域外
     func outside(_ outsizeAction:ScreenPopupAction? = nil) {
@@ -197,7 +203,7 @@ extension ScreenPopupOnePiece {
             self.dismissCallback()
         }
     }
-
+    
     
     /// view显示动画 ---从下往上进入
     /// - Parameters:
@@ -252,13 +258,16 @@ extension ScreenPopupOnePiece {
                 }
             }
         case .enterFromBottom(let spring):
-            let pointX:CGFloat = (kDevice.isPad && (self.width != outlinkView.width)) ? (self.width - outlinkView.width - 10) : 0
+            let pointX = Self.screenPopupSheetX(position: horizontalPosition,
+                                               width: outlinkView.width,
+                                               containerWidth: self.width,
+                                               inset: horizontalInset)
             outlinkView.frame = .init(origin: .init(x: pointX, y: self.height + 5), size: outlinkView.size)
             self.alpha = 1.0
             if spring {
                 UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 1, options: .curveEaseIn) {
                     var tempF = outlinkView.frame
-                    tempF.origin.y = (viewH-tempF.height)
+                    tempF.origin.y = max(0, viewH - tempF.height - self.bottomEdgeInset)
                     outlinkView.frame = tempF
                 } completion: { _ in
                     didShow()
@@ -266,7 +275,7 @@ extension ScreenPopupOnePiece {
             } else {
                 UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseIn) {
                     var tempF = outlinkView.frame
-                    tempF.origin.y = (viewH-tempF.height)
+                    tempF.origin.y = max(0, viewH - tempF.height - self.bottomEdgeInset)
                     outlinkView.frame = tempF
                 } completion: { _ in
                     didShow()
@@ -276,9 +285,9 @@ extension ScreenPopupOnePiece {
             self.alpha = 1.0
             didShow()
         }
-    
+        
     }
-
+    
     
     
     /// 关闭子视图后的回调用
@@ -305,7 +314,31 @@ extension ScreenPopupOnePiece {
         debugPrint("==SWToolKit==" + "failed \(String(describing: tapView))")
         self.dismissAnimationView()
     }
-
+    
+    
+    /// 计算弹层落在容器内的水平 x（入场、落位、sheet 回调共用）
+    /// - Parameters:
+    ///   - position: 指定位置；nil 时沿用旧行为（iPad 右对齐，其它贴左）
+    ///   - width: 弹层宽度
+    ///   - containerWidth: 容器宽度
+    ///   - inset: 左右外边距
+    private static func screenPopupSheetX(position: ScreenPopupSheetPosition?,
+                                  width: CGFloat,
+                                  containerWidth: CGFloat,
+                                  inset: CGFloat) -> CGFloat {
+        /// 全宽时始终贴左，避免出现「右侧留 10」的缝隙
+        guard width < containerWidth - 0.5 else { return 0 }
+        switch position {
+        case .left:
+            return max(0, inset)
+        case .center:
+            return max(0, (containerWidth - width) / 2)
+        case .right:
+            return max(0, containerWidth - width - inset)
+        case .none:
+            return kDevice.isPad ? max(0, containerWidth - width - inset) : 0
+        }
+    }
 }
 
 
@@ -325,14 +358,14 @@ extension ScreenPopupOnePiece: UIGestureRecognizerDelegate {
 // MARK: - 尺寸变化
 
 private extension ScreenPopupOnePiece {
-
+    
     /// 容器尺寸变化后重新落位，并把新尺寸回传给代理
     func refreshLayout(oldContainerSize: CGSize, newContainerSize: CGSize) {
         guard let outlinkView else { return }
         let previousFrame = outlinkView.frame
         let proposedFrame = defaultFrame(in: newContainerSize)
         let duration = currentTransitionDuration()
-
+        
         let change = ScreenPopupLayoutChange(oldContainerSize: oldContainerSize,
                                              containerSize: newContainerSize,
                                              previousFrame: previousFrame,
@@ -345,11 +378,11 @@ private extension ScreenPopupOnePiece {
         } else {
             finalFrame = clamp(proposedFrame, in: newContainerSize)
         }
-
+        
         /// 在系统的旋转/布局事务里直接落位，跟随系统过渡动画
         outlinkView.frame = finalFrame
         outlinkView.layoutIfNeeded()
-
+        
         let finalChange = ScreenPopupLayoutChange(oldContainerSize: oldContainerSize,
                                                   containerSize: newContainerSize,
                                                   previousFrame: previousFrame,
@@ -357,14 +390,14 @@ private extension ScreenPopupOnePiece {
                                                   animationDuration: duration)
         popupDelegate?.screenPopupDidChange(finalChange)
     }
-
+    
     /// 按动画类型计算默认落位 frame
     func defaultFrame(in container: CGSize) -> CGRect {
         guard let outlinkView else { return .zero }
         var frame = outlinkView.frame
         let isFullWidth = originalContainerSize.width > 0
-            && originalFrame.width >= originalContainerSize.width - 1
-
+        && originalFrame.width >= originalContainerSize.width - 1
+        
         switch animationType {
         case .none:
             /// 记录归一化中心；原来全宽的继续跟随宽度，非全宽保持原宽并夹取
@@ -400,22 +433,23 @@ private extension ScreenPopupOnePiece {
                 frame.origin.x = 0
             } else {
                 frame.size.width = min(frame.width, container.width)
-                if kDevice.isPad && frame.width != container.width {
-                    frame.origin.x = container.width - frame.width - 10
-                }
             }
-            frame.origin.y = container.height - frame.height
+            frame.origin.x = Self.screenPopupSheetX(position: horizontalPosition,
+                                                   width: frame.size.width,
+                                                   containerWidth: container.width,
+                                                   inset: horizontalInset)
+            frame.origin.y = max(0, container.height - frame.height - bottomEdgeInset)
         }
         return frame
     }
-
+    
     /// 代理返回的 frame 是否可用（坐标与尺寸必须有限且尺寸大于 0）
     func isUsable(_ frame: CGRect) -> Bool {
         frame.origin.x.isFinite && frame.origin.y.isFinite
-            && frame.size.width.isFinite && frame.size.height.isFinite
-            && frame.width > 0 && frame.height > 0
+        && frame.size.width.isFinite && frame.size.height.isFinite
+        && frame.width > 0 && frame.height > 0
     }
-
+    
     /// 保证 frame 不超出容器
     func clamp(_ frame: CGRect, in container: CGSize) -> CGRect {
         var result = frame
@@ -425,7 +459,7 @@ private extension ScreenPopupOnePiece {
         result.origin.y = min(max(result.origin.y, 0), max(0, container.height - result.size.height))
         return result
     }
-
+    
     /// 当前系统过渡动画时长；拿不到时返回 0（表示不做动画）
     func currentTransitionDuration() -> TimeInterval {
         let inherited = UIView.inheritedAnimationDuration

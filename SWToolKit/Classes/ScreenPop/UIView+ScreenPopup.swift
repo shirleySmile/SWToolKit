@@ -194,6 +194,9 @@ extension View {
     ///   - cover: 是否有遮盖色
     ///   - hidden: 点击view外侧是否自动隐藏
     ///   - cornerSize: 左右两角弧度
+    ///   - position: iPad 非全宽时的水平位置；nil 时 iPad 默认右侧、iPhone 保持贴左
+    ///   - horizontalInset: 左右外边距，nil 使用默认值
+    ///   - bottomInset: 距底部间距（悬浮），nil 时 iPad 默认 10、iPhone 贴底
     ///   - dismiss: 开始隐藏的回调
     @discardableResult
     public func animationShow(key customKey:String,
@@ -203,8 +206,14 @@ extension View {
                               autoHidden hidden:Bool = true,
                               backgroundColor:UIColor = .white,
                               cornerSize:CGSize = CGSize(width: 10, height: 10),
+                              position:ScreenPopupSheetPosition? = nil,
+                              horizontalInset:CGFloat? = nil,
+                              bottomInset:CGFloat? = nil,
                               dismiss:DismissClosure? = nil) -> ScreenPopupSheetBorder? {
         
+        let resolvedHInset = horizontalInset ?? ScreenPopupSheetBorder.defaultHorizontalInset
+        let resolvedPosition: ScreenPopupSheetPosition? = position ?? (kDevice.isPad ? .right : nil)
+        let resolvedBottomInset = bottomInset ?? (kDevice.isPad ? ScreenPopupSheetBorder.defaultiPadBottomInset : 0)
         let borderV = ScreenPopupManager.getPopupView(key: customKey)
         guard let bdV = borderV as? ScreenPopupSheetBorder else {
             if let subView = UIHostingController(rootView: self).view {
@@ -213,7 +222,8 @@ extension View {
                 /// 没值
                 let borderView = ScreenPopupSheetBorder.init(frame: CGRect.zero)
                 borderView.dimissBlock = dismiss
-                borderView.createView(subView, headerInfo: info, cover: cover, hidden: hidden, cornerSize: cornerSize, btmHeight: 0, bgColor: backgroundColor)
+                borderView.createView(subView, headerInfo: info, cover: cover, hidden: hidden, cornerSize: cornerSize, btmHeight: 0, bgColor: backgroundColor,
+                                      position: resolvedPosition, horizontalInset: resolvedHInset, bottomInset: resolvedBottomInset)
                 borderView.popView?.customKey = customKey
                 borderView.showView(animation: true)
                 return borderView

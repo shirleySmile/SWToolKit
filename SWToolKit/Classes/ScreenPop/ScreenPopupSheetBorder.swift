@@ -21,6 +21,8 @@ open class SheetBorderSliderHeader: UIView {
             panLinkView?.layoutIfNeeded()
         }
     }
+    /// 悬浮时距底部的间距（0 表示贴底）
+    fileprivate var settleBottomInset: CGFloat = 0
 
     /// 当前容器高度（旋转 / 分屏后实时计算，不再缓存）
     private var containerHeight: CGFloat {
@@ -30,9 +32,9 @@ open class SheetBorderSliderHeader: UIView {
         return kScreen.height
     }
 
-    /// 贴底时的 y
+    /// 贴底（或悬浮）时的 y
     private var settledY: CGFloat {
-        containerHeight - (panLinkView?.height ?? 0)
+        containerHeight - settleBottomInset - (panLinkView?.height ?? 0)
     }
     
     lazy var sliderView:UIView = {
@@ -170,19 +172,41 @@ open class ScreenPopupSheetBorder: UIView, ScreenPopupDelegate {
     private var pendingContentChange:ScreenPopupLayoutChange?
     /// 上次应用圆角时的尺寸，避免重复创建 mask
     private var lastCornerSize:CGSize = .zero
+    /// 上次应用圆角时的容器宽度（分屏/旋转后可能改变圆角集合）
+    private var lastCornerContainerWidth:CGFloat = 0
+
+    /// iPad 悬浮时默认底部间距
+    public static var defaultiPadBottomInset:CGFloat = 10
+    /// 悬浮时默认左右外边距
+    public static var defaultHorizontalInset:CGFloat = 10
+
+    /// 水平位置（iPad 等非全宽场景生效；nil 时 iPad 右对齐、其它贴左）
+    private var horizontalPosition:ScreenPopupSheetPosition?
+    /// 左右外边距
+    private var horizontalInset:CGFloat = ScreenPopupSheetBorder.defaultHorizontalInset
+    /// 距底部间距（>0 表示悬浮）
+    private var bottomInset:CGFloat = 0
+    /// 是否悬浮（与底部有间距）
+    private var isFloating:Bool { self.bottomInset > 0 }
 
     open override func layoutSubviews() {
         super.layoutSubviews()
         guard cornerSize != .zero else { return }
-        guard bounds.size != lastCornerSize else { return }
+        /// 悬浮且未铺满宽度时四角全圆；贴底时底部保持直角，避免被屏幕边缘切掉
+        let containerWidth = superview?.bounds.width ?? kScreen.width
+        guard bounds.size != lastCornerSize || containerWidth != lastCornerContainerWidth else { return }
         lastCornerSize = bounds.size
-        let corners:UIRectCorner = (kDevice.isPad && width < kScreen.width) ? .allCorners : [.topLeft,.topRight]
+        lastCornerContainerWidth = containerWidth
+        let corners:UIRectCorner = (isFloating && width < containerWidth - 0.5) ? .allCorners : [.topLeft,.topRight]
         cornerRadii(size: cornerSize, corners: corners)
     }
 
     ///创建view
     public func createView(_ detailV:UIView, headerInfo:ScreenPopupSheetBorder.HeaderInfo?, cover:Bool, hidden:Bool, cornerSize:CGSize, btmHeight:CGFloat,
-                                bgColor:UIColor) {
+                                bgColor:UIColor,
+                                position:ScreenPopupSheetPosition? = nil,
+                                horizontalInset:CGFloat = ScreenPopupSheetBorder.defaultHorizontalInset,
+                                bottomInset:CGFloat = 0) {
         
         let detailH:CGFloat = detailV.height
 
@@ -201,6 +225,9 @@ open class ScreenPopupSheetBorder: UIView, ScreenPopupDelegate {
         self.cornerSize = cornerSize
         self.isDetailFullWidth = kScreen.width > 0 && detailV.width >= kScreen.width - 1
         self.desiredDetailHeight = detailH
+        self.horizontalPosition = position
+        self.horizontalInset = horizontalInset
+        self.bottomInset = max(bottomInset, 0)
         
         if let headerInfo {
             /// 放这里说明要用到当前弹窗的高度
@@ -208,6 +235,7 @@ open class ScreenPopupSheetBorder: UIView, ScreenPopupDelegate {
             self.addSubview(headerInfo.view)
             if let headerView = headerInfo.view as? SheetBorderSliderHeader {
                 headerView.panLinkView = self
+                headerView.settleBottomInset = self.bottomInset
                 headerView.dismissClosure = { [weak self] in
                     self?.dismissView()
                 }
@@ -222,6 +250,10 @@ open class ScreenPopupSheetBorder: UIView, ScreenPopupDelegate {
         self.popView = ScreenPopupManager.shared.createMutiPopupView(popupView: self, mainView: detailV, action: (hidden ? #selector(dismissView) : nil), target: (hidden ? self : nil), cover: cover)
         /// sheet 自己处理整体尺寸变化
         self.popView?.popupDelegate = self
+        /// 入场 / 尺寸变化统一使用 sheet 的位置与底部间距
+        self.popView?.bottomEdgeInset = self.bottomInset
+        self.popView?.horizontalPosition = position
+        self.popView?.horizontalInset = self.horizontalInset
         /// 内容区若实现协议，自动接收尺寸回传
         if self.contentDelegate == nil {
             self.contentDelegate = detailV as? ScreenPopupDelegate
@@ -259,13 +291,13 @@ open class ScreenPopupSheetBorder: UIView, ScreenPopupDelegate {
             headerView.frame = CGRect(x: 0, y: 0, width: newWidth, height: headerView.height)
         }
 
-        let maxContentH = max(0, containerSize.height - headerH - btmHeight)
+        let maxContentH = max(0, containerSize.height - self.bottomInset - headerH - btmHeight)
         let oldContentFrame = detailV.frame
         let baseContentH = desiredDetailHeight > 0 ? desiredDetailHeight : oldContentFrame.height
         let proposedContentFrame = CGRect(x: 0, y: headerH, width: newWidth, height: min(baseContentH, maxContentH))
         let availableContentSize = CGSize(width: newWidth, height: maxContentH)
         let oldAvailableContentSize = CGSize(width: oldSheetWidth,
-                                             height: max(0, change.oldContainerSize.height - headerH - btmHeight))
+                                             height: max(0, change.oldContainerSize.height - self.bottomInset - headerH - btmHeight))
         let contentChange = ScreenPopupLayoutChange(oldContainerSize: oldAvailableContentSize,
                                                     containerSize: availableContentSize,
                                                     previousFrame: oldContentFrame,
@@ -301,22 +333,18 @@ open class ScreenPopupSheetBorder: UIView, ScreenPopupDelegate {
         detailV.frame = finalContentFrame
         detailV.layoutIfNeeded()
 
-        let newHeight = min(finalContentFrame.height + headerH + btmHeight, containerSize.height)
+        let newHeight = min(finalContentFrame.height + headerH + btmHeight, max(0, containerSize.height - bottomInset))
         pendingContentChange = ScreenPopupLayoutChange(oldContainerSize: oldAvailableContentSize,
                                                        containerSize: availableContentSize,
                                                        previousFrame: oldContentFrame,
                                                        frame: finalContentFrame,
                                                        animationDuration: change.animationDuration)
-        /// 与显示动画保持一致：全宽贴左；iPad 非全宽右对齐 10，其它贴左
-        let x: CGFloat
-        if isDetailFullWidth {
-            x = 0
-        } else if kDevice.isPad && newWidth != containerSize.width {
-            x = containerSize.width - newWidth - 10
-        } else {
-            x = 0
-        }
-        return CGRect(x: x, y: containerSize.height - newHeight, width: newWidth, height: newHeight)
+        /// 水平位置沿用容器按新尺寸 + position 预先算好的默认值；
+        /// 这里只覆盖高度、宽度和纵向落位
+        return CGRect(x: change.frame.origin.x,
+                      y: containerSize.height - newHeight - bottomInset,
+                      width: newWidth,
+                      height: newHeight)
     }
 
     /// 弹窗整体落位后，把内容区最终 frame 回传给调用方
@@ -350,6 +378,9 @@ extension UIView {
     ///   - cover: 是否有遮盖色
     ///   - hidden: 点击view外侧是否自动隐藏
     ///   - cornerSize: 左右两角弧度
+    ///   - position: iPad 非全宽时的水平位置；nil 时 iPad 默认右侧、iPhone 保持贴左
+    ///   - horizontalInset: 左右外边距，nil 使用默认值
+    ///   - bottomInset: 距底部间距（悬浮），nil 时 iPad 默认 20、iPhone 贴底
     ///   - clickThrough: 点击透传
     ///   - dismiss: 开始隐藏的回调
     @discardableResult
@@ -359,15 +390,22 @@ extension UIView {
                               bottomHeight:CGFloat = max(kSafeBtmH, 20),
                               backgroundColor:UIColor = .white,
                               cornerSize:CGSize = CGSize(width: 10, height: 10),
+                              position:ScreenPopupSheetPosition? = nil,
+                              horizontalInset:CGFloat? = nil,
+                              bottomInset:CGFloat? = nil,
                               clickThrough:Bool = false,
                               dismiss:DismissClosure? = nil) -> ScreenPopupSheetBorder?{
         
+        let resolvedHInset = horizontalInset ?? ScreenPopupSheetBorder.defaultHorizontalInset
+        let resolvedPosition: ScreenPopupSheetPosition? = position ?? (kDevice.isPad ? .right : nil)
+        let resolvedBottomInset = bottomInset ?? (kDevice.isPad ? ScreenPopupSheetBorder.defaultiPadBottomInset : 0)
         let borderV = ScreenPopupManager.getMutiPopupView(popupV: self)
         guard let bdV = borderV as? ScreenPopupSheetBorder else {
             /// 没值
             let borderView = ScreenPopupSheetBorder.init(frame: CGRect.zero)
             borderView.dimissBlock = dismiss
-            borderView.createView(self, headerInfo: info, cover: cover, hidden: hidden, cornerSize: cornerSize, btmHeight: bottomHeight, bgColor:backgroundColor)
+            borderView.createView(self, headerInfo: info, cover: cover, hidden: hidden, cornerSize: cornerSize, btmHeight: bottomHeight, bgColor:backgroundColor,
+                                  position: resolvedPosition, horizontalInset: resolvedHInset, bottomInset: resolvedBottomInset)
             borderView.showView(animation: true, hitThrough: clickThrough)
             return borderView
         }
